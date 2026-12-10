@@ -80,6 +80,7 @@ export default function Dashboard() {
                   <Link to={`/events/${ev.id}/posting-sheet`}>Posting Sheet</Link>
                   <Link to={`/events/${ev.id}/pay-run`}>Pay Run</Link>
                   <Link to={`/events/${ev.id}/equipment`}>Equipment</Link>
+                  <Link to={`/events/${ev.id}/briefing`}>Briefing Pack</Link>
                 </td>
                 {!isViewer && (
                   <td>

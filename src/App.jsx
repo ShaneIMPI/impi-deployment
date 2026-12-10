@@ -7,6 +7,7 @@ import PostingSheet from './pages/PostingSheet'
 import PayRun from './pages/PayRun'
 import EquipmentSignOut from './pages/EquipmentSignOut'
 import EquipmentSettings from './pages/EquipmentSettings'
+import BriefingPack from './pages/BriefingPack'
 
 export default function App() {
   return (
@@ -19,6 +20,7 @@ export default function App() {
           <Route path="/events/:eventId/posting-sheet" element={<PostingSheet />} />
           <Route path="/events/:eventId/pay-run" element={<PayRun />} />
           <Route path="/events/:eventId/equipment" element={<EquipmentSignOut />} />
+          <Route path="/events/:eventId/briefing" element={<BriefingPack />} />
           <Route path="/equipment-settings" element={<EquipmentSettings />} />
         </Routes>
       </AuthGate>

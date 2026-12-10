@@ -495,6 +495,7 @@ export default function PostingSheet() {
       <div className="event-meta no-print">
         <Link to="/">← Back to Events</Link>
         <Link to={`/events/${eventId}/equipment`}>Equipment</Link>
+        <Link to={`/events/${eventId}/briefing`}>Briefing Pack</Link>
         <button onClick={() => window.print()}>Print</button>
         <button
           onClick={() => {
