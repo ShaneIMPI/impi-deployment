@@ -155,6 +155,26 @@ function fmtDateLong(val) {
   return `${weekday}, ${day} ${month} ${parts.year}`
 }
 
+// Returns { iso, long, short } for a date `offsetDays` after `val`,
+// or null when the date can't be read. Pure UTC arithmetic.
+function shiftDate(val, offsetDays) {
+  let parts = null
+  if (val) {
+    // typed dates like "2026/12/12" or "2026/12/12-13" (overnight shift)
+    const m = typeof val === 'string' && val.trim().match(/^(\d{4})[\/-](\d{1,2})[\/-](\d{1,2})/)
+    parts = m
+      ? { year: Number(m[1]), month: Number(m[2]) - 1, day: Number(m[3]) }
+      : toDateParts(val)
+  }
+  if (!parts || !Number.isFinite(parts.year)) return null
+  const d = new Date(Date.UTC(parts.year, parts.month, parts.day + offsetDays))
+  const y = d.getUTCFullYear()
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0')
+  const dd = String(d.getUTCDate()).padStart(2, '0')
+  const iso = `${y}-${m}-${dd}`
+  return { iso, long: fmtDateLong(iso), short: fmtDateShort(iso) }
+}
+
 function fmtDateShort(val) {
   if (!val) return ''
   const parts = toDateParts(val)
@@ -276,12 +296,20 @@ export function parseBuilderSheet(workbook) {
         officerTypeName: null,
         postingLocation: null,
         shifts: null,
+        rawDate: lastDate,
       })
     } else {
       const qty = Number(r[cQty]) || 0
       const officerTypeName = (r[cOfficerType] || '').toString().trim()
       const postingLocation = (r[cNotes] || '').toString().trim()
-      const shifts = cShifts !== -1 ? Number(r[cShifts]) || 1 : 1
+      // A blank Shifts cell means "1 shift" (older quotes), but an
+      // explicit 0 means the post was cut from the quote and must NOT
+      // be deployed or paid.
+      const rawShifts = cShifts !== -1 ? r[cShifts] : null
+      const shifts =
+        rawShifts === null || rawShifts === undefined || String(rawShifts).trim() === ''
+          ? 1
+          : Number(rawShifts)
       items.push({
         rowType,
         sortOrder,
@@ -295,6 +323,7 @@ export function parseBuilderSheet(workbook) {
         officerTypeName,
         postingLocation,
         shifts,
+        rawDate: lastDate,
       })
     }
   }
@@ -313,17 +342,123 @@ export function parseBuilderSheet(workbook) {
       (it.officerTypeName && !EXCLUDED_OFFICER_TYPE_PATTERN.test(it.officerTypeName))
   )
 
+  // ZERO RULE: a posting only goes on the Posting Sheet when BOTH its
+  // Qty and its Shifts are 1 or more. Qty 0 / blank, or Shifts 0, means
+  // the post was cut from the quote (and not billed to the client), so
+  // it must not be posted or paid. These lines are listed in `skipped`
+  // so the upload screen can show exactly what was left out.
+  const skipped = []
+  const withoutZeros = withPersonnelOnly.filter((it) => {
+    if (it.rowType !== 'LINE ITEM') return true
+    const ok =
+      Number.isFinite(it.qty) && it.qty >= 1 && Number.isFinite(it.shifts) && it.shifts >= 1
+    if (!ok) skipped.push(it)
+    return ok
+  })
+
   // Drop section headers that end up with no line items under them
+  // MULTI-SHIFT RULE: a line with Shifts = N (2 or more) is one quote line
+  // billed for N shifts. Each shift is its own post, so the line is split
+  // into N lines — shift 1 stays under its own section, shift 2 goes under
+  // the SAME section type (category, shift name, times) on the next day,
+  // shift 3 the day after, and so on. Day sections that don't exist yet
+  // are created automatically; ones that already exist are reused.
+  const split = []
+  const sections = [] // { header, lines: [] } in original order
+  let current = null
+  for (const it of withoutZeros) {
+    if (it.rowType === 'SECTION HEADER') {
+      current = { header: it, lines: [], extras: [] }
+      sections.push(current)
+    } else if (current) {
+      current.lines.push(it)
+    }
+  }
+  const keyOf = (h, iso) =>
+    [h.category, iso, h.shiftName, h.startTime, h.endTime].join('|')
+  const sectionIndex = {}
+  sections.forEach((sec) => {
+    const d = shiftDate(sec.header.rawDate, 0)
+    sec.iso = d ? d.iso : null
+    if (sec.iso) sectionIndex[keyOf(sec.header, sec.iso)] = sec
+  })
+  const addedSections = []
+  sections.forEach((sec) => {
+    const keep = []
+    sec.lines.forEach((li) => {
+      const n = Math.floor(li.shifts)
+      keep.push({ ...li, shifts: 1 })
+      if (n < 2) return
+      split.push(li)
+      for (let k = 1; k < n; k++) {
+        const d = shiftDate(sec.header.rawDate, k)
+        if (!d) {
+          // Date can't be read, so the extra shift can't be put on a
+          // new day — keep it under the same section rather than
+          // silently dropping a billed shift.
+          keep.push({ ...li, shifts: 1 })
+          continue
+        }
+        const key = keyOf(sec.header, d.iso)
+        let target = sectionIndex[key]
+        if (!target) {
+          const h = sec.header
+          target = {
+            header: {
+              ...h,
+              rawDate: d.iso,
+              itemDate: d.short,
+              sectionText: `${h.category}: ${d.long} - ${h.shiftName} (${h.startTime} - ${h.endTime})`,
+            },
+            lines: [],
+            iso: d.iso,
+            insertAfter: sec,
+          }
+          sectionIndex[key] = target
+          addedSections.push(target)
+        }
+        target.lines.push({
+          ...li,
+          shifts: 1,
+          rawDate: d.iso,
+          itemDate: d.short,
+          sectionText: null,
+        })
+      }
+    })
+    sec.lines = keep
+  })
+  // place each new day-section straight after the section it came from
+  const ordered = []
+  sections.forEach((sec) => {
+    ordered.push(sec)
+    addedSections
+      .filter((a) => a.insertAfter === sec)
+      .forEach((a) => ordered.push(a))
+  })
+  const expanded = []
+  let sortNo = 0
+  ordered.forEach((sec) => {
+    sortNo += 1
+    expanded.push({ ...sec.header, sortOrder: sortNo })
+    sec.lines.forEach((li) => {
+      sortNo += 1
+      expanded.push({ ...li, sortOrder: sortNo })
+    })
+  })
+
   const finalItems = []
-  for (let i = 0; i < withPersonnelOnly.length; i++) {
-    const item = withPersonnelOnly[i]
+  for (let i = 0; i < expanded.length; i++) {
+    const item = expanded[i]
     if (item.rowType === 'SECTION HEADER') {
-      const next = withPersonnelOnly[i + 1]
+      const next = expanded[i + 1]
       if (!next || next.rowType === 'SECTION HEADER') continue
     }
     finalItems.push(item)
   }
 
+  finalItems.skipped = skipped
+  finalItems.split = split
   return finalItems
 }
 
@@ -338,5 +473,5 @@ export async function parseQuotationFile(file) {
   const workbook = XLSX.read(buf, { type: 'array', cellDates: false })
   const setup = parseSetupSheet(workbook)
   const lineItems = parseBuilderSheet(workbook)
-  return { setup, lineItems }
+  return { setup, lineItems, skipped: lineItems.skipped || [], split: lineItems.split || [] }
 }
