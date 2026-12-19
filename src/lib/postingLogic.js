@@ -26,7 +26,9 @@ export function expandLineItemsToSlots(lineItems) {
         sortOrder,
       })
     } else {
-      const qty = Math.max(1, Number(item.qty) || 1)
+      // Qty 0 (or blank) = no posts. Never force a minimum of 1 —
+      // that was posting guards the client had been quoted zero for.
+      const qty = Math.max(0, Math.floor(Number(item.qty) || 0))
       for (let s = 1; s <= qty; s++) {
         sortOrder += 1
         slots.push({
