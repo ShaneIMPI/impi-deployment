@@ -165,7 +165,58 @@ export default function EventUpload() {
             <br />
             {parsed.setup.venue} — {parsed.setup.eventDate} ({parsed.setup.timing})
           </p>
-          <p>{parsed.lineItems.filter((l) => l.rowType === 'LINE ITEM').length} posting line items found.</p>
+          <p>
+            {parsed.lineItems.filter((l) => l.rowType === 'LINE ITEM').length} posting line items
+            found —{' '}
+            <strong>
+              {parsed.lineItems
+                .filter((l) => l.rowType === 'LINE ITEM')
+                .reduce((sum, l) => sum + (Number(l.qty) || 0), 0)}{' '}
+              posts
+            </strong>{' '}
+            will be created on the Posting Sheet. Check this matches the posts you quoted.
+          </p>
+
+          {parsed.skipped && parsed.skipped.length > 0 && (
+            <div className="warning-box">
+              <strong>
+                {parsed.skipped.length} line{parsed.skipped.length === 1 ? '' : 's'} left out —
+                Qty or Shifts is 0:
+              </strong>
+              <ul>
+                {parsed.skipped.map((li, i) => (
+                  <li key={i}>
+                    {li.category} {li.itemDate ? `(${li.itemDate})` : ''} — {li.officerTypeName}
+                    {li.postingLocation ? `: ${li.postingLocation}` : ''} (Qty {li.qty}, Shifts{' '}
+                    {li.shifts})
+                  </li>
+                ))}
+              </ul>
+              <p>These will NOT appear on the Posting Sheet or Pay Run.</p>
+            </div>
+          )}
+
+          {parsed.split && parsed.split.length > 0 && (
+            <div className="warning-box">
+              <strong>
+                {parsed.split.length} line{parsed.split.length === 1 ? ' has' : 's have'} more than
+                one shift — split into one post per shift on consecutive days:
+              </strong>
+              <ul>
+                {parsed.split.map((li, i) => (
+                  <li key={i}>
+                    {li.category} ({li.itemDate}) — {li.qty} × {li.officerTypeName}
+                    {li.postingLocation ? `: ${li.postingLocation}` : ''} × {li.shifts} shifts →{' '}
+                    {Number(li.qty) * Number(li.shifts)} posts
+                  </li>
+                ))}
+              </ul>
+              <p>
+                Shift 1 stays on the quoted date; each further shift is posted on the following
+                day(s), same shift times. Check the dates below.
+              </p>
+            </div>
+          )}
 
           {newTypesFound.length > 0 && (
             <div className="warning-box">
