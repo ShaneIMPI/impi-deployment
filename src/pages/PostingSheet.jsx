@@ -168,6 +168,21 @@ export default function PostingSheet() {
     }
   }, [slots, lineItemsById])
 
+  // SAFETY CHECK: posts that came from a quote line whose Qty or Shifts is
+  // 0 were NOT sold to the client. New uploads never create these any more,
+  // but events imported before that fix may still contain them — flag them
+  // clearly so nobody deploys or pays for them by mistake.
+  const zeroQuotePosts = useMemo(() => {
+    return slots.filter((s) => {
+      const li = lineItemsById[s.line_item_id]
+      if (!li || li.row_type !== 'LINE ITEM') return false
+      const noQty = !(Number(li.qty) >= 1)
+      const noShifts =
+        li.shifts !== null && li.shifts !== undefined && !(Number(li.shifts) >= 1)
+      return noQty || noShifts
+    }).length
+  }, [slots, lineItemsById])
+
   async function updateSlot(id, patch) {
     if (isViewer) return
     setSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)))
@@ -600,6 +615,17 @@ export default function PostingSheet() {
           <div>
             <strong>SIGNED:</strong> {signedCount} of {totalPostings}
           </div>
+        </div>
+      )}
+
+      {zeroQuotePosts > 0 && (
+        <div className="warning-box no-print" style={{ padding: '10px 14px', margin: '8px 0' }}>
+          <strong>
+            Check before deploying: {zeroQuotePosts} post{zeroQuotePosts === 1 ? '' : 's'} on this
+            sheet come from quote lines with a Qty or Shifts of 0.
+          </strong>{' '}
+          Those posts were not quoted to the client. Remove them (or re-upload the quotation) unless
+          you are sure they should be deployed.
         </div>
       )}
 
